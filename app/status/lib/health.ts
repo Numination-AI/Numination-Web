@@ -36,7 +36,7 @@ function authHeaders(): Record<string, string> {
 
 async function probe(
   url: string,
-  opts?: { method?: string; acceptStatuses?: number[] },
+  opts?: { method?: string; acceptStatuses?: number[]; headers?: Record<string, string> },
 ): Promise<{ state: StatusState; latencyMs: number | null; httpCode: number | null }> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -46,7 +46,7 @@ async function probe(
   try {
     const res = await fetch(url, {
       method: opts?.method ?? "GET",
-      headers: authHeaders(),
+      headers: opts?.headers ?? authHeaders(),
       signal: controller.signal,
       cache: "no-store",
     });
@@ -163,6 +163,21 @@ export async function fetchAllStatus(): Promise<StatusSnapshot> {
     ),
   ]);
 
+  const homeServerBase = (
+    process.env.NUMINATION_HOME_SERVER_URL ||
+    "https://totobolsoserverredmiatres.numination.app"
+  ).replace(/\/+$/, "");
+  const homeServer = await probe(`${homeServerBase}/health`, {
+    acceptStatuses: [200],
+    headers: { Accept: "application/json" },
+  }).then((r) => ({
+    id: "home-server",
+    name: "Servidor Redmi A3",
+    group: "Servidor doméstico",
+    ...r,
+    detail: "GET /health · totobolsoserverredmiatres.numination.app",
+  }));
+
   const apiState = checks.find((c) => c.id === "api-health" || c.id === "api-status");
   const aiBaseState: StatusState =
     apiState?.state === "outage" ? "degraded" : "operational";
@@ -206,8 +221,9 @@ export async function fetchAllStatus(): Promise<StatusSnapshot> {
     },
   ];
 
-  const services: ServiceStatus[] = [...checks, ...aiServices];
-  const overall = worst(services.map((s) => s.state));
+  const services: ServiceStatus[] = [...checks, ...aiServices, homeServer];
+  // El servidor Redmi es auxiliar y no debe marcar como caído el producto web principal.
+  const overall = worst([...checks, ...aiServices].map((s) => s.state));
 
   return { overall, checkedAt, services };
 }
